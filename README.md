@@ -10,6 +10,8 @@ It has no npm dependencies of its own. Tested with OpenClaw 2026.12.18; needs 20
 
 ## Install
 
+You need OpenClaw with a chat model that already answers.
+
 ```bash
 openclaw plugins install @aniwaffle/openclaw-aniwaffle
 ```
@@ -20,11 +22,11 @@ Or from this repository. OpenClaw asks for `--force` because the source is outsi
 openclaw plugins install git:github.com/NaryaAI/openclaw-aniwaffle --force
 ```
 
-OpenClaw then asks you to accept that the plugin adds a speech provider. In a script, add `--accept-capabilities`.
+OpenClaw then asks you to accept that the plugin adds a speech provider. Type `y` and press Enter. In a script, add `--accept-capabilities`.
 
 ## Set up
 
-Create a key under **API keys** in [Aniwaffle Studio](https://aniwaffle.com), then:
+[Create an Aniwaffle API key](https://aniwaffle.com/app/keys), then:
 
 ```bash
 echo 'ANIWAFFLE_API_KEY=<your Aniwaffle API key>' >> ~/.openclaw/.env
@@ -39,7 +41,7 @@ Check it without a chat:
 openclaw infer tts convert --text "おかえり！今日もお疲れさま。" --output hello.wav
 ```
 
-In a chat, every reply now comes with audio. To hear one line, send `/tts audio おかえり！`. To speak only when asked, set `tts.auto` to `off`.
+In a chat, every reply now comes with audio. In the web chat, press play to hear it. To hear one line, send `/tts audio おかえり！`. To speak only when asked, set `tts.auto` to `off`.
 
 **On the Free plan**, one request can hold 500 characters, and OpenClaw sends up to 1,500. Send `/tts limit 450` once in the chat: OpenClaw then speaks a summary of longer replies and still shows the full text.
 
