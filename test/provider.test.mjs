@@ -54,6 +54,50 @@ test("uses OpenClaw's nested config, respects stereo and per-call voice override
   const result = await provider.synthesize({text:"<left:near>Here</left:near>",providerConfig,providerOverrides:{voiceId:"override"}});
   assert.equal(result.audioBuffer.readUInt16LE(22),2);
 });
+test("reads the key from the config before the environment", async () => {
+  const provider = makeProvider(async (_, request) => {
+    assert.equal(request.headers.Authorization, "Bearer from-config");
+    return audio();
+  });
+  const providerConfig = provider.resolveConfig({rawConfig:{providers:{aniwaffle:{apiKey:" from-config "}}}});
+  assert.equal(provider.isConfigured({providerConfig}), true);
+  assert.equal(await provider.isConfiguredAsync({providerConfig}), true);
+  await provider.synthesize({text:"hi", providerConfig});
+});
+test("voice notes are Opus, and fall back to WAV when encoding fails", async () => {
+  const note = await makeProvider(async () => audio(), async () => Buffer.from("OggS"))
+    .synthesize({text:"hi", target:"voice-note"});
+  assert.deepEqual([note.outputFormat, note.fileExtension, note.voiceCompatible], ["opus", ".opus", true]);
+  const file = await makeProvider(async () => audio(), async () => { throw new Error("no ffmpeg"); })
+    .synthesize({text:"hi", target:"voice-note"});
+  assert.deepEqual([file.outputFormat, file.fileExtension, file.voiceCompatible], ["wav", ".wav", false]);
+});
+test("command line and directive overrides reach the request", () => {
+  const provider = makeProvider();
+  assert.deepEqual(provider.resolveTalkOverrides({params:{voiceId:"v"}}), {speakerVoiceId:"v"});
+  const policy = {allowVoice:true, allowModelId:true};
+  assert.deepEqual(provider.parseDirectiveToken({key:"speakervoiceid", value:"v", policy}).overrides, {speakerVoiceId:"v"});
+  assert.equal(provider.parseDirectiveToken({key:"model", value:"eleven_v3", policy}).overrides, undefined);
+  assert.equal(provider.parseDirectiveToken({key:"voiceid", value:"v", policy:{}}).overrides, undefined);
+  assert.equal(provider.parseDirectiveToken({key:"seed", value:"1", policy}).handled, false);
+});
+test("Talk settings override the speech settings", () => {
+  assert.deepEqual(makeProvider().resolveTalkConfig({
+    baseTtsConfig:{providers:{aniwaffle:{speakerVoiceId:"a", model:"waffle:0.1-preview"}}},
+    talkProviderConfig:{voiceId:"b"},
+  }), {speakerVoiceId:"b", model:"waffle:0.1-preview"});
+});
+test("lists voices by ID and name", async () => {
+  const provider = makeProvider(async (url) => {
+    assert.equal(url, "https://aniwaffle.com/v1/voices");
+    return Response.json({voices:[{id:"builtin_voice_051", name:"Maki", nsfw:false}]});
+  });
+  assert.deepEqual(await provider.listVoices(), [{id:"builtin_voice_051", name:"Maki"}]);
+});
+test("a failure names the error code but not the response text", async () => {
+  const provider = makeProvider(async () => Response.json({code:"unauthorized", detail:"private"}, {status:401}));
+  await assert.rejects(provider.synthesize({text:"hi"}), /^Error: Aniwaffle returned HTTP 401 unauthorized: check your Aniwaffle API key$/);
+});
 test("a 429 never retries or reflects the response payload", async () => {
   let count = 0;
   const provider = makeProvider(async () => {count++; return new Response("private",{status:429});});

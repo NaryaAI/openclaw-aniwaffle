@@ -1,9 +1,37 @@
 {
   "id": "aniwaffle",
-  "categories": ["voice"],
-  "providerNames": {"aniwaffle": "Aniwaffle"},
-  "activation": {"onStartup": false},
-  "setup": {"providers": [{"id":"aniwaffle","envVars":["ANIWAFFLE_API_KEY"]}]},
-  "contracts": {"speechProviders":["aniwaffle"]},
-  "configSchema": {"type":"object","additionalProperties":false,"properties":{}}
+  "name": "Aniwaffle",
+  "description": "Japanese and English character voices for spoken replies",
+  "homepage": "https://aniwaffle.com",
+  "privacyPolicyUrl": "https://aniwaffle.com/privacy.html",
+  "termsOfServiceUrl": "https://aniwaffle.com/terms.html",
+  "categories": [
+    "voice"
+  ],
+  "providerNames": {
+    "aniwaffle": "Aniwaffle"
+  },
+  "activation": {
+    "onStartup": false
+  },
+  "setup": {
+    "providers": [
+      {
+        "id": "aniwaffle",
+        "envVars": [
+          "ANIWAFFLE_API_KEY"
+        ]
+      }
+    ]
+  },
+  "contracts": {
+    "speechProviders": [
+      "aniwaffle"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  }
 }

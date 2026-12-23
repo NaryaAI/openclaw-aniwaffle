@@ -3,7 +3,33 @@ import { randomUUID } from "node:crypto";
 const ENDPOINT = "https://aniwaffle.com/v1/tts";
 const MODELS = ["waffle:0.1-flash-preview", "waffle:0.1-preview", "waffle:0.1-stereo-preview"];
 const MAX_BODY = 16 * 1024 * 1024;
-const key = () => process.env.ANIWAFFLE_API_KEY?.trim();
+const VOICES_ENDPOINT = "https://aniwaffle.com/v1/voices";
+const USER_AGENT = "openclaw-aniwaffle/0.1.0";
+const NO_KEY = "Set ANIWAFFLE_API_KEY for the OpenClaw Gateway, or tts.providers.aniwaffle.apiKey";
+const HINTS = {
+  unauthorized: "check your Aniwaffle API key",
+  invalid_voice: "check speakerVoiceId, or list IDs with: openclaw infer tts voices --provider aniwaffle",
+  insufficient_credit: "out of credits, or the reply is longer than your plan allows (on Free, send /tts limit 450)",
+};
+const clean = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
+const pick = (values) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
+const key = (config) => clean(config?.apiKey) ?? clean(process.env.ANIWAFFLE_API_KEY);
+
+async function failure(response) {
+  let code;
+  try {
+    code = (await response.json())?.code;
+  } catch {}
+  if (typeof code !== "string" || !/^[a-z_]{1,64}$/.test(code)) code = undefined;
+  return new Error("Aniwaffle returned HTTP " + response.status + (code ? " " + code : "")
+    + (HINTS[code] ? ": " + HINTS[code] : ""));
+}
+
+// OpenClaw's own ffmpeg helper. Without ffmpeg the reply is still sent, as a WAV file.
+async function toOpus(audioBuffer, timeoutMs) {
+  const { transcodeAudioBufferToOpus } = await import("openclaw/plugin-sdk/media-runtime");
+  return transcodeAudioBufferToOpus({ audioBuffer, inputExtension: "wav", tempPrefix: "tts-aniwaffle-", timeoutMs });
+}
 
 function wav(pcm, channels) {
   const frame = channels * 2;
@@ -33,9 +59,9 @@ async function parseAudio(response, channels) {
     && (!count || count === String(channels))
     && (type.match(/;\s*rate=(\d+)/i)?.[1] ?? "24000") === "24000"
     && (type.match(/;\s*channels=(\d+)/i)?.[1] ?? String(channels)) === String(channels);
-  if (!response.ok || !body || !valid || Number(headers.get("content-length")) > MAX_BODY) {
+  if (!response.ok) throw await failure(response);
+  if (!body || !valid || Number(headers.get("content-length")) > MAX_BODY) {
     await body?.cancel();
-    if (!response.ok) throw new Error("Aniwaffle returned HTTP " + response.status);
     throw new Error("Aniwaffle returned unexpected audio data");
   }
   const chunks = [];
@@ -49,24 +75,61 @@ async function parseAudio(response, channels) {
   return wav(Buffer.concat(chunks), channels);
 }
 
-export function makeProvider(request = globalThis.fetch) {
+export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
   return {
     id: "aniwaffle",
     label: "Aniwaffle",
     models: MODELS,
     defaultModel: MODELS[0],
     defaultTimeoutMs: 45000,
-    isConfigured: () => Boolean(key()),
+    isConfigured: ({providerConfig} = {}) => Boolean(key(providerConfig)),
+    isConfiguredAsync: async ({providerConfig} = {}) => Boolean(key(providerConfig)),
     resolveConfig({rawConfig}) {
       const config = rawConfig?.providers?.aniwaffle ?? rawConfig?.aniwaffle ?? {};
       return {
+        apiKey: config.apiKey,
         speakerVoiceId: config.speakerVoiceId ?? config.voiceId,
         model: config.model,
       };
     },
-    async synthesize({text, providerConfig, providerOverrides, signal, timeoutMs}) {
-      const apiKey = key();
-      if (!apiKey) throw new Error("Set ANIWAFFLE_API_KEY in the OpenClaw Gateway environment");
+    // `--voice` and `--model` on the command line, and per-call Talk settings.
+    resolveTalkOverrides: ({params}) => pick({ speakerVoiceId: clean(params.voiceId), model: clean(params.modelId) }),
+    resolveTalkConfig: ({baseTtsConfig, talkProviderConfig}) => ({
+      ...(baseTtsConfig?.providers?.aniwaffle ?? baseTtsConfig?.aniwaffle),
+      ...pick({
+        apiKey: clean(talkProviderConfig.apiKey),
+        speakerVoiceId: clean(talkProviderConfig.speakerVoiceId) ?? clean(talkProviderConfig.voiceId),
+        model: clean(talkProviderConfig.model) ?? clean(talkProviderConfig.modelId),
+      }),
+    }),
+    // [[tts:speakerVoiceId=... model=...]] written by the assistant for one reply.
+    parseDirectiveToken({key: name, value, policy}) {
+      if (name === "speakervoiceid" || name === "voiceid") {
+        return policy.allowVoice ? { handled: true, overrides: { speakerVoiceId: value } } : { handled: true };
+      }
+      if (name === "model" || name === "modelid") {
+        if (!policy.allowModelId) return { handled: true };
+        return MODELS.includes(value)
+          ? { handled: true, overrides: { model: value } }
+          : { handled: true, warnings: ["Unknown Aniwaffle model, using the configured one"] };
+      }
+      return { handled: false };
+    },
+    async listVoices({providerConfig, apiKey, timeoutMs} = {}) {
+      const token = clean(apiKey) ?? key(providerConfig);
+      if (!token) throw new Error(NO_KEY);
+      const response = await request(VOICES_ENDPOINT, {
+        headers: { "Authorization": "Bearer " + token, "User-Agent": USER_AGENT },
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs ?? 15000),
+      });
+      if (!response.ok) throw await failure(response);
+      const { voices } = await response.json();
+      return voices.map(({id, name}) => ({ id, name }));
+    },
+    async synthesize({text, target, providerConfig, providerOverrides, signal, timeoutMs}) {
+      const apiKey = key(providerConfig);
+      if (!apiKey) throw new Error(NO_KEY);
       if (!text?.trim()) throw new Error("Aniwaffle needs nonempty speech text");
       const model = providerOverrides?.model ?? providerConfig?.model ?? MODELS[0];
       const voice = providerOverrides?.speakerVoiceId ?? providerOverrides?.voiceId
@@ -83,14 +146,27 @@ export function makeProvider(request = globalThis.fetch) {
           "Authorization": "Bearer " + apiKey,
           "Content-Type": "application/json",
           "Idempotency-Key": randomUUID(),
-          "User-Agent": "openclaw-aniwaffle/0.1.0",
+          "User-Agent": USER_AGENT,
         },
         body: JSON.stringify({ text: text.trim(), voice_id: voice.trim(), model, output_format: "pcm_24000" }),
         redirect: "error",
         signal: combined,
       });
+      const audioBuffer = await parseAudio(response, model === MODELS[2] ? 2 : 1);
+      if (target === "voice-note") {
+        try {
+          return {
+            audioBuffer: await encodeOpus(audioBuffer, timeoutMs ?? 45000),
+            outputFormat: "opus",
+            fileExtension: ".opus",
+            voiceCompatible: true,
+          };
+        } catch {
+          combined.throwIfAborted();
+        }
+      }
       return {
-        audioBuffer: await parseAudio(response, model === MODELS[2] ? 2 : 1),
+        audioBuffer,
         outputFormat: "wav",
         fileExtension: ".wav",
         voiceCompatible: false,

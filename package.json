@@ -1,10 +1,55 @@
 {
   "name": "@aniwaffle/openclaw-aniwaffle",
   "version": "0.1.0",
-  "description": "Aniwaffle voices for OpenClaw replies",
+  "description": "Aniwaffle character voices for OpenClaw replies",
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "tts",
+    "text-to-speech",
+    "japanese",
+    "anime",
+    "voice"
+  ],
+  "homepage": "https://github.com/NaryaAI/openclaw-aniwaffle#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/NaryaAI/openclaw-aniwaffle.git"
+  },
+  "license": "BSD-2-Clause",
   "type": "module",
-  "engines": {"node": ">=24.16.0 <25 || >=26.1.0"},
-  "files": ["index.js", "openclaw.plugin.json", "README.md"],
-  "openclaw": {"extensions": ["./index.js"]},
-  "scripts": {"test": "node --test test/*.test.mjs"}
+  "engines": {
+    "node": ">=24.16.0 <25 || >=26.1.0"
+  },
+  "files": [
+    "index.js",
+    "openclaw.plugin.json"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.12.14"
+  },
+  "peerDependenciesMeta": {
+    "openclaw": {
+      "optional": true
+    }
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.12.14"
+    },
+    "build": {
+      "openclawVersion": "2026.12.18"
+    },
+    "install": {
+      "clawhubSpec": "clawhub:@aniwaffle/openclaw-aniwaffle",
+      "defaultChoice": "clawhub",
+      "minHostVersion": ">=2026.12.14"
+    }
+  }
 }
