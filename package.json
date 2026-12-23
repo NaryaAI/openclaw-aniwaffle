@@ -1,0 +1,10 @@
+{
+  "name": "@aniwaffle/openclaw-aniwaffle",
+  "version": "0.1.0",
+  "description": "Aniwaffle voices for OpenClaw replies",
+  "type": "module",
+  "engines": {"node": ">=24.16.0 <25 || >=26.1.0"},
+  "files": ["index.js", "openclaw.plugin.json", "README.md"],
+  "openclaw": {"extensions": ["./index.js"]},
+  "scripts": {"test": "node --test test/*.test.mjs"}
+}

@@ -1,0 +1,9 @@
+{
+  "id": "aniwaffle",
+  "categories": ["voice"],
+  "providerNames": {"aniwaffle": "Aniwaffle"},
+  "activation": {"onStartup": false},
+  "setup": {"providers": [{"id":"aniwaffle","envVars":["ANIWAFFLE_API_KEY"]}]},
+  "contracts": {"speechProviders":["aniwaffle"]},
+  "configSchema": {"type":"object","additionalProperties":false,"properties":{}}
+}

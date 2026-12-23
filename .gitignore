@@ -1,0 +1,6 @@
+node_modules/
+*.tgz
+*.wav
+*.mp3
+*.ogg
+.env*
