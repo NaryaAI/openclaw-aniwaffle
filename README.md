@@ -1,6 +1,6 @@
 # Aniwaffle for OpenClaw
 
-[Aniwaffle](https://aniwaffle.com) text-to-speech as an [OpenClaw](https://openclaw.ai) speech provider. Your assistant answers in a Japanese-first, anime-style character voice that also speaks English.
+[Aniwaffle](https://aniwaffle.com) text-to-speech as an [OpenClaw](https://openclaw.ai) speech provider. Your assistant answers in an anime-style character voice, in English or Japanese.
 
 - **Spoken replies**: a WAV file on the web chat and other channels.
 - **Voice notes**: Opus on Telegram, WhatsApp, Matrix and Feishu. This needs `ffmpeg` on the Gateway host.
