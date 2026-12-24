@@ -1,13 +1,20 @@
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
+
+const { version } = createRequire(import.meta.url)("./package.json");
 
 const ENDPOINT = "https://aniwaffle.com/v1/tts";
 const MODELS = ["waffle:0.1-flash-preview", "waffle:0.1-preview", "waffle:0.1-stereo-preview"];
 const MAX_BODY = 16 * 1024 * 1024;
+const MAX_VOICES_BODY = 4 * 1024 * 1024;
+const MAX_ERROR_BODY = 64 * 1024;
+const TIMEOUT = 45000;
 const VOICES_ENDPOINT = "https://aniwaffle.com/v1/voices";
 // Names this plugin and its version to Aniwaffle. Nothing about the user.
-const CLIENT = { "User-Agent": "openclaw-aniwaffle/0.1.0", "X-Aniwaffle-Client": "openclaw/0.1.0" };
+const CLIENT = { "User-Agent": "openclaw-aniwaffle/" + version, "X-Aniwaffle-Client": "openclaw/" + version };
 const DEFAULT_VOICE = "builtin_voice_068"; // Kohana, cleared for commercial use
 const NO_KEY = "Set ANIWAFFLE_API_KEY for the OpenClaw Gateway, or tts.providers.aniwaffle.apiKey";
+const BAD_KEY = "The Aniwaffle API key has a space, a line break or another invalid character in it. Copy it again";
 const HINTS = {
   unauthorized: "check your Aniwaffle API key",
   invalid_voice: "check speakerVoiceId, or list IDs with: openclaw infer tts voices --provider aniwaffle",
@@ -17,14 +24,38 @@ const clean = (value) => typeof value === "string" && value.trim() ? value.trim(
 const pick = (values) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 const key = (config) => clean(config?.apiKey) ?? clean(process.env.ANIWAFFLE_API_KEY);
 
-async function failure(response) {
-  let code;
+// fetch() quotes an invalid header value in its error, so a broken key must stop here.
+function authorization(token) {
+  if (!token) throw new Error(NO_KEY);
+  if (!/^[\x21-\x7e]+$/.test(token)) throw new Error(BAD_KEY);
+  return "Bearer " + token;
+}
+
+async function readBody(body, limit, message) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of body ?? []) {
+    size += chunk.length;
+    if (size > limit) throw new Error(message);
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+// Status, error code, our hint and the API's own explanation. Never the raw response.
+async function failure(response, bearer) {
+  let code, detail;
   try {
-    code = (await response.json())?.code;
+    ({ code, detail } = JSON.parse(await readBody(response.body, MAX_ERROR_BODY, "Too large")));
   } catch {}
-  if (typeof code !== "string" || !/^[a-z_]{1,64}$/.test(code)) code = undefined;
-  return new Error("Aniwaffle returned HTTP " + response.status + (code ? " " + code : "")
-    + (HINTS[code] ? ": " + HINTS[code] : ""));
+  let message = "Aniwaffle returned HTTP " + response.status;
+  if (typeof code !== "string" || !/^[a-z_]{1,64}$/.test(code)) return new Error(message);
+  message += " " + code + (HINTS[code] ? ": " + HINTS[code] : "");
+  if (response.status !== 401 && typeof detail === "string") {
+    const text = detail.replaceAll(bearer.slice("Bearer ".length), "[key]").replace(/[\s\p{C}]+/gu, " ").trim();
+    if (text) message += ". Aniwaffle says: " + (text.length > 300 ? text.slice(0, 300) + "…" : text);
+  }
+  return new Error(message);
 }
 
 // OpenClaw's own ffmpeg helper. Without ffmpeg the reply is still sent, as a WAV file.
@@ -51,7 +82,7 @@ function wav(pcm, channels) {
   return Buffer.concat([header, pcm]);
 }
 
-async function parseAudio(response, channels) {
+async function parseAudio(response, channels, bearer) {
   const { headers, body } = response;
   const type = headers.get("content-type") || "";
   const format = headers.get("x-audio-format");
@@ -61,21 +92,20 @@ async function parseAudio(response, channels) {
     && (!count || count === String(channels))
     && (type.match(/;\s*rate=(\d+)/i)?.[1] ?? "24000") === "24000"
     && (type.match(/;\s*channels=(\d+)/i)?.[1] ?? String(channels)) === String(channels);
-  if (!response.ok) throw await failure(response);
+  if (!response.ok) throw await failure(response, bearer);
   if (!body || !valid || Number(headers.get("content-length")) > MAX_BODY) {
     await body?.cancel();
     throw new Error("Aniwaffle returned unexpected audio data");
   }
-  const chunks = [];
-  let size = 0;
-  for await (const buf of body) {
-    size += buf.length;
-    if (size > MAX_BODY) throw new Error("Aniwaffle audio exceeds the reply size limit");
-    chunks.push(buf);
-  }
-  if (!size || size % (2 * channels)) throw new Error("Missing or truncated PCM samples");
-  return wav(Buffer.concat(chunks), channels);
+  const pcm = await readBody(body, MAX_BODY, "Aniwaffle audio exceeds the reply size limit");
+  if (!pcm.length || pcm.length % (2 * channels)) throw new Error("Missing or truncated PCM samples");
+  return wav(pcm, channels);
 }
+
+// Studio also lists voices of other suppliers. They refuse a Waffle model and lack at least one of these formats.
+const isWaffleVoice = (voice) => typeof voice?.id === "string" && typeof voice.name === "string"
+  && (!Array.isArray(voice.output_formats)
+    || ["pcm_24000", "pcm_48000"].every((format) => voice.output_formats.includes(format)));
 
 export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
   return {
@@ -83,7 +113,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
     label: "Aniwaffle",
     models: MODELS,
     defaultModel: MODELS[0],
-    defaultTimeoutMs: 45000,
+    defaultTimeoutMs: TIMEOUT,
     isConfigured: ({providerConfig} = {}) => Boolean(key(providerConfig)),
     isConfiguredAsync: async ({providerConfig} = {}) => Boolean(key(providerConfig)),
     resolveConfig({rawConfig}) {
@@ -118,34 +148,40 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
       return { handled: false };
     },
     async listVoices({providerConfig, apiKey, timeoutMs} = {}) {
-      const token = clean(apiKey) ?? key(providerConfig);
-      if (!token) throw new Error(NO_KEY);
+      const bearer = authorization(clean(apiKey) ?? key(providerConfig));
       const response = await request(VOICES_ENDPOINT, {
-        headers: { "Authorization": "Bearer " + token, ...CLIENT },
+        headers: { "Authorization": bearer, ...CLIENT },
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs ?? 15000),
       });
-      if (!response.ok) throw await failure(response);
-      const { voices } = await response.json();
-      return voices.map(({id, name}) => ({ id, name }));
+      if (!response.ok) throw await failure(response, bearer);
+      const list = await readBody(response.body, MAX_VOICES_BODY, "The Aniwaffle voice list is too large");
+      let voices;
+      try {
+        voices = JSON.parse(list).voices;
+      } catch {}
+      if (!Array.isArray(voices)) throw new Error("Aniwaffle returned an unexpected voice list");
+      return voices.filter(isWaffleVoice).map(({id, name, commercial_use}) => pick({
+        id, name, description: commercial_use === "allowed" ? "Commercial use allowed" : undefined,
+      }));
     },
     async synthesize({text, target, providerConfig, providerOverrides, signal, timeoutMs}) {
-      const apiKey = key(providerConfig);
-      if (!apiKey) throw new Error(NO_KEY);
+      const bearer = authorization(key(providerConfig));
       if (!text?.trim()) throw new Error("Aniwaffle needs nonempty speech text");
       const model = providerOverrides?.model ?? providerConfig?.model ?? MODELS[0];
       const voice = providerOverrides?.speakerVoiceId ?? providerOverrides?.voiceId
-        ?? providerConfig?.speakerVoiceId ?? providerConfig?.voiceId
-        ?? process.env.ANIWAFFLE_VOICE_ID ?? DEFAULT_VOICE;
+        ?? providerConfig?.speakerVoiceId ?? providerConfig?.voiceId ?? DEFAULT_VOICE;
       if (!MODELS.includes(model)) throw new Error("Unsupported Aniwaffle model");
       if (typeof voice !== "string" || !voice.trim()) throw new Error("Missing Aniwaffle voice ID");
-      const deadline = AbortSignal.timeout(timeoutMs ?? 45000);
+      const budget = timeoutMs ?? TIMEOUT;
+      const started = Date.now();
+      const deadline = AbortSignal.timeout(budget);
       const combined = signal ? AbortSignal.any([deadline, signal]) : deadline;
       combined.throwIfAborted();
       const response = await request(ENDPOINT, {
         method: "POST",
         headers: {
-          "Authorization": "Bearer " + apiKey,
+          "Authorization": bearer,
           "Content-Type": "application/json",
           "Idempotency-Key": randomUUID(),
           ...CLIENT,
@@ -154,18 +190,11 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
         redirect: "error",
         signal: combined,
       });
-      const audioBuffer = await parseAudio(response, model === MODELS[2] ? 2 : 1);
+      const audioBuffer = await parseAudio(response, model === MODELS[2] ? 2 : 1, bearer);
       if (target === "voice-note") {
-        try {
-          return {
-            audioBuffer: await encodeOpus(audioBuffer, timeoutMs ?? 45000),
-            outputFormat: "opus",
-            fileExtension: ".opus",
-            voiceCompatible: true,
-          };
-        } catch {
-          combined.throwIfAborted();
-        }
+        const opus = await encodeOpus(audioBuffer, Math.max(1, budget - (Date.now() - started))).catch(() => undefined);
+        combined.throwIfAborted();
+        if (opus) return { audioBuffer: opus, outputFormat: "opus", fileExtension: ".opus", voiceCompatible: true };
       }
       return {
         audioBuffer,

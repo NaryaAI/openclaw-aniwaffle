@@ -6,7 +6,6 @@ import {readFileSync} from "node:fs";
 const {version} = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
 
 process.env.ANIWAFFLE_API_KEY = "test-placeholder";
-delete process.env.ANIWAFFLE_VOICE_ID;
 const audio = (size=1200, channels=1) => new Response(new Uint8Array(size), {headers:{
   "Content-Type": "audio/pcm;rate=24000;channels=" + channels,
   "X-Audio-Format": "pcm_24000",
@@ -80,6 +79,7 @@ test("voice notes are Opus, and fall back to WAV when encoding fails", async () 
 test("command line and directive overrides reach the request", () => {
   const provider = makeProvider();
   assert.deepEqual(provider.resolveTalkOverrides({params:{voiceId:"v"}}), {speakerVoiceId:"v"});
+  assert.deepEqual(provider.resolveTalkOverrides({params:{modelId:"m"}}), {model:"m"});
   const policy = {allowVoice:true, allowModelId:true};
   assert.deepEqual(provider.parseDirectiveToken({key:"speakervoiceid", value:"v", policy}).overrides, {speakerVoiceId:"v"});
   assert.equal(provider.parseDirectiveToken({key:"model", value:"eleven_v3", policy}).overrides, undefined);
@@ -92,16 +92,93 @@ test("Talk settings override the speech settings", () => {
     talkProviderConfig:{voiceId:"b"},
   }), {speakerVoiceId:"b", model:"waffle:0.1-preview"});
 });
-test("lists voices by ID and name", async () => {
-  const provider = makeProvider(async (url) => {
+test("lists the voices that work with Waffle", async () => {
+  const waffle = ["pcm_24000", "pcm_44100", "pcm_48000", "aac_44100_128"];
+  const provider = makeProvider(async (url, request) => {
     assert.equal(url, "https://aniwaffle.com/v1/voices");
-    return Response.json({voices:[{id:"builtin_voice_051", name:"Maki", nsfw:false}]});
+    assert.equal(request.redirect, "error");
+    assert.equal(request.headers.Authorization, "Bearer test-placeholder");
+    assert.equal(request.headers["X-Aniwaffle-Client"], "openclaw/" + version);
+    return Response.json({voices:[
+      {id:"builtin_voice_068", name:"Kohana", output_formats:waffle, commercial_use:"allowed", nsfw:false},
+      {id:"mine", name:"My voice", output_formats:waffle, commercial_use:"unspecified"},
+      {id:"variant_legacy_1", name:"Fish", output_formats:["pcm_16000", "pcm_44100", "opus_48000_64"]},
+      {id:"variant_legacy_2", name:"Eleven", output_formats:["pcm_16000", "pcm_24000", "pcm_44100"]},
+      {id:"old", name:"No formats reported"},
+      {name:"No ID"}, null,
+    ]});
   });
-  assert.deepEqual(await provider.listVoices(), [{id:"builtin_voice_051", name:"Maki"}]);
+  assert.deepEqual(await provider.listVoices(), [
+    {id:"builtin_voice_068", name:"Kohana", description:"Commercial use allowed"},
+    {id:"mine", name:"My voice"},
+    {id:"old", name:"No formats reported"},
+  ]);
+});
+test("refuses a voice list that is too large or not a list", async () => {
+  const big = () => new Response(new ReadableStream({pull: controller => controller.enqueue(new Uint8Array(1 << 20).fill(32))}));
+  await assert.rejects(makeProvider(async () => big()).listVoices(), /voice list is too large/);
+  for (const body of ["<html>", "null", "{}"])
+    await assert.rejects(makeProvider(async () => new Response(body)).listVoices(), /^Error: Aniwaffle returned an unexpected voice list$/);
+});
+test("a key with a line break stops before the request and is never quoted", async () => {
+  let calls = 0;
+  const provider = makeProvider(async (...args) => { calls++; return fetch(...args); });
+  for (const apiKey of ["awp_first\nsecond", "awp_first second", "awp_first\u3042second"]) {
+    const providerConfig = {apiKey};
+    for (const attempt of [provider.synthesize({text:"hi", providerConfig}), provider.listVoices({providerConfig}), provider.listVoices({apiKey})])
+      await assert.rejects(attempt, error => /invalid character/.test(error.message) && !/first|second/.test(error.stack.split("\n")[0]));
+  }
+  assert.equal(calls, 0);
 });
 test("a failure names the error code but not the response text", async () => {
   const provider = makeProvider(async () => Response.json({code:"unauthorized", detail:"private"}, {status:401}));
   await assert.rejects(provider.synthesize({text:"hi"}), /^Error: Aniwaffle returned HTTP 401 unauthorized: check your Aniwaffle API key$/);
+});
+test("a failure passes on the API's explanation, short and without the key", async () => {
+  const detail = "Free requests hold\n500 characters.\u001b[31m test-placeholder " + "x".repeat(400);
+  const provider = makeProvider(async () => Response.json({code:"insufficient_credit", detail}, {status:402}));
+  await assert.rejects(provider.synthesize({text:"hi"}), ({message}) => {
+    assert.match(message, /^Aniwaffle returned HTTP 402 insufficient_credit: out of credits/);
+    assert.match(message, /Aniwaffle says: Free requests hold 500 characters\. \[31m \[key\] x+…$/);
+    assert.ok(message.length < 480);
+    return true;
+  });
+});
+test("an endless error response ends", async () => {
+  const provider = makeProvider(async () => new Response(
+    new ReadableStream({pull: controller => controller.enqueue(new Uint8Array(1 << 14).fill(32))}), {status:500}));
+  await assert.rejects(provider.synthesize({text:"hi"}), /^Error: Aniwaffle returned HTTP 500$/);
+});
+test("keeps every sample, uses the configured voice and a new idempotency key each time", async () => {
+  const keys = new Set();
+  const provider = makeProvider(async (_, request) => {
+    keys.add(request.headers["Idempotency-Key"]);
+    assert.equal(JSON.parse(request.body).voice_id, "configured");
+    return new Response(Uint8Array.from({length:600}, (_, i) => i % 251), {headers:{"Content-Type":"audio/pcm;rate=24000;channels=1"}});
+  });
+  const providerConfig = {speakerVoiceId:"configured"};
+  const [first] = await Promise.all([provider.synthesize({text:"a", providerConfig}), provider.synthesize({text:"b", providerConfig})]);
+  assert.deepEqual([...first.audioBuffer.subarray(44)], Array.from({length:600}, (_, i) => i % 251));
+  assert.equal(keys.size, 2);
+});
+test("audio beyond the size limit is refused", async () => {
+  const provider = makeProvider(async () => new Response(
+    new ReadableStream({pull: controller => controller.enqueue(new Uint8Array(1 << 20))}), {headers:{"Content-Type":"audio/pcm"}}));
+  await assert.rejects(provider.synthesize({text:"hi"}), /size limit/);
+});
+test("a cancelled reply stops the request and the encoder's result", async () => {
+  const waiting = new AbortController();
+  const pending = makeProvider((_, {signal}) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))))
+    .synthesize({text:"hi", signal:waiting.signal});
+  waiting.abort();
+  await assert.rejects(pending, /aborted/);
+  const encoding = new AbortController();
+  await assert.rejects(makeProvider(async () => audio(), async () => { encoding.abort(); return Buffer.from("OggS"); })
+    .synthesize({text:"hi", target:"voice-note", signal:encoding.signal}), /aborted/);
+  let left;
+  await makeProvider(async () => { await new Promise(done => setTimeout(done, 30)); return audio(); }, async (_, timeoutMs) => { left = timeoutMs; return Buffer.from("OggS"); })
+    .synthesize({text:"hi", target:"voice-note", timeoutMs:5000});
+  assert.ok(left > 0 && left < 4990);
 });
 test("a 429 never retries or reflects the response payload", async () => {
   let count = 0;
