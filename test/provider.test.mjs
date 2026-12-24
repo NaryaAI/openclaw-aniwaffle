@@ -102,6 +102,7 @@ test("lists the voices that work with Waffle", async () => {
     return Response.json({voices:[
       {id:"builtin_voice_068", name:"Kohana", output_formats:waffle, commercial_use:"allowed", nsfw:false},
       {id:"mine", name:"My voice", output_formats:waffle, commercial_use:"unspecified"},
+      {id:"personal", name:"Nagi", output_formats:waffle, commercial_use:"prohibited"},
       {id:"variant_legacy_1", name:"Fish", output_formats:["pcm_16000", "pcm_44100", "opus_48000_64"]},
       {id:"variant_legacy_2", name:"Eleven", output_formats:["pcm_16000", "pcm_24000", "pcm_44100"]},
       {id:"old", name:"No formats reported"},
@@ -111,6 +112,7 @@ test("lists the voices that work with Waffle", async () => {
   assert.deepEqual(await provider.listVoices(), [
     {id:"builtin_voice_068", name:"Kohana", description:"Commercial use allowed"},
     {id:"mine", name:"My voice"},
+    {id:"personal", name:"Nagi", description:"Not for commercial use"},
     {id:"old", name:"No formats reported"},
   ]);
 });
@@ -134,15 +136,29 @@ test("a failure names the error code but not the response text", async () => {
   const provider = makeProvider(async () => Response.json({code:"unauthorized", detail:"private"}, {status:401}));
   await assert.rejects(provider.synthesize({text:"hi"}), /^Error: Aniwaffle returned HTTP 401 unauthorized: check your Aniwaffle API key$/);
 });
-test("a failure passes on the API's explanation, short and without the key", async () => {
-  const detail = "Free requests hold\n500 characters.\u001b[31m test-placeholder " + "x".repeat(400);
+test("a failure passes on the API's explanation, cleaned and short", async () => {
+  const detail = "Free requests hold\n500 characters.\u001b[31m " + "x".repeat(400);
   const provider = makeProvider(async () => Response.json({code:"insufficient_credit", detail}, {status:402}));
   await assert.rejects(provider.synthesize({text:"hi"}), ({message}) => {
     assert.match(message, /^Aniwaffle returned HTTP 402 insufficient_credit: out of credits/);
-    assert.match(message, /Aniwaffle says: Free requests hold 500 characters\. \[31m \[key\] x+…$/);
+    assert.match(message, /Aniwaffle says: Free requests hold 500 characters\. \[31m x+…$/);
     assert.ok(message.length < 480);
     return true;
   });
+});
+test("a failure never quotes the key, whole, cut or broken over two lines", async () => {
+  const apiKey = "awp_abcdefghijklmnop";
+  for (const body of [
+    {code:"capability_disabled", detail:"Refused: Bearer " + apiKey},
+    {code:"capability_disabled", detail:"Refused: Bearer awp_abcdefg…"},
+    {code:"capability_disabled", detail:"Refused: awp_ab\r\ncdefghijklmnop"},
+    {code:apiKey, detail:"Refused"},
+    {code:"constructor", detail:null},
+  ]) {
+    const provider = makeProvider(async () => Response.json(body, {status:403}));
+    for (const attempt of [provider.synthesize({text:"hi", providerConfig:{apiKey}}), provider.listVoices({apiKey})])
+      await assert.rejects(attempt, /^Error: Aniwaffle returned HTTP 403( capability_disabled| constructor)?$/);
+  }
 });
 test("an endless error response ends", async () => {
   const provider = makeProvider(async () => new Response(
@@ -162,9 +178,15 @@ test("keeps every sample, uses the configured voice and a new idempotency key ea
   assert.equal(keys.size, 2);
 });
 test("audio beyond the size limit is refused", async () => {
-  const provider = makeProvider(async () => new Response(
-    new ReadableStream({pull: controller => controller.enqueue(new Uint8Array(1 << 20))}), {headers:{"Content-Type":"audio/pcm"}}));
-  await assert.rejects(provider.synthesize({text:"hi"}), /size limit/);
+  const limit = 16 * 1024 * 1024;
+  await assert.rejects(makeProvider(async () => audio(limit + 2)).synthesize({text:"hi"}), /size limit/);
+  assert.equal((await makeProvider(async () => audio(limit)).synthesize({text:"hi"})).audioBuffer.length, limit + 44);
+});
+test("a voice list that never answers ends at its timeout", async () => {
+  const provider = makeProvider((_, {signal}) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))));
+  const alive = setTimeout(() => {}, 5000); // AbortSignal.timeout() alone does not keep Node running
+  await assert.rejects(provider.listVoices({timeoutMs:20}), /timeout/);
+  clearTimeout(alive);
 });
 test("a cancelled reply stops the request and the encoder's result", async () => {
   const waiting = new AbortController();

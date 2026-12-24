@@ -3,10 +3,10 @@
 [Aniwaffle](https://aniwaffle.com) text-to-speech as an [OpenClaw](https://openclaw.ai) speech provider. Your assistant answers in a Japanese-first, anime-style character voice that also speaks English.
 
 - **Spoken replies**: a WAV file on the web chat and other channels.
-- **Voice notes**: Opus on Telegram, WhatsApp, Matrix and Feishu when `ffmpeg` is on the Gateway host.
+- **Voice notes**: Opus on Telegram, WhatsApp, Matrix and Feishu. This needs `ffmpeg` on the Gateway host.
 - **Your voices**: the built-in voices plus the ones you made in Aniwaffle Studio.
 
-It has no npm dependencies of its own. Tested with OpenClaw 2026.12.18; needs 2026.12.14 or newer.
+It has no npm dependencies of its own. Tested with OpenClaw 2026.12.19; needs 2026.12.14 or newer.
 
 ## Install
 
@@ -60,7 +60,7 @@ openclaw infer tts voices --provider aniwaffle
 openclaw config set tts.providers.aniwaffle.speakerVoiceId builtin_voice_067
 ```
 
-The list holds the voices that work with Waffle, the speech model of this plugin.
+The list holds the voices that work with Waffle, the speech model of this plugin, and says which ones allow commercial use.
 
 | Setting under `tts.providers.aniwaffle` | Default |
 | --- | --- |
@@ -81,7 +81,7 @@ For commercial use you need a paid [plan](https://aniwaffle.com/pricing) and a v
 | `The Aniwaffle API key has a space, a line break …` | Copy the key again and put it on one line. |
 | `HTTP 400 invalid_voice` | Use a voice ID from the list above, not a name. |
 | `HTTP 402 insufficient_credit` | You are out of credits, or the reply is over your plan's length. On Free, send `/tts limit 450`. |
-| A file instead of a voice note | Install `ffmpeg` on the Gateway host. |
+| A file instead of a voice note, or no voice note | Install `ffmpeg` on the Gateway host. |
 
 ## What it sends
 

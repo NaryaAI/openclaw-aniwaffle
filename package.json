@@ -45,7 +45,7 @@
       "pluginApi": ">=2026.12.14"
     },
     "build": {
-      "openclawVersion": "2026.12.18"
+      "openclawVersion": "2026.12.19"
     },
     "install": {
       "clawhubSpec": "clawhub:@aniwaffle/openclaw-aniwaffle",

@@ -20,6 +20,7 @@ const HINTS = {
   invalid_voice: "check speakerVoiceId, or list IDs with: openclaw infer tts voices --provider aniwaffle",
   insufficient_credit: "out of credits, or the reply is longer than your plan allows (on Free, send /tts limit 450)",
 };
+const RIGHTS = { __proto__: null, allowed: "Commercial use allowed", prohibited: "Not for commercial use" };
 const clean = (value) => typeof value === "string" && value.trim() ? value.trim() : undefined;
 const pick = (values) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 const key = (config) => clean(config?.apiKey) ?? clean(process.env.ANIWAFFLE_API_KEY);
@@ -42,17 +43,20 @@ async function readBody(body, limit, message) {
   return Buffer.concat(chunks);
 }
 
-// Status, error code, our hint and the API's own explanation. Never the raw response.
+// Status, error code, our hint and the API's own explanation. Never the raw response, and nothing that quotes the key,
+// also not its beginning or a copy broken over two lines.
 async function failure(response, bearer) {
   let code, detail;
   try {
     ({ code, detail } = JSON.parse(await readBody(response.body, MAX_ERROR_BODY, "Too large")));
   } catch {}
+  const keyStart = bearer.slice("Bearer ".length).slice(0, 8);
+  const safe = (text) => typeof text === "string" && !text.replace(/[\s\p{C}]+/gu, "").includes(keyStart);
   let message = "Aniwaffle returned HTTP " + response.status;
-  if (typeof code !== "string" || !/^[a-z_]{1,64}$/.test(code)) return new Error(message);
-  message += " " + code + (HINTS[code] ? ": " + HINTS[code] : "");
-  if (response.status !== 401 && typeof detail === "string") {
-    const text = detail.replaceAll(bearer.slice("Bearer ".length), "[key]").replace(/[\s\p{C}]+/gu, " ").trim();
+  if (!safe(code) || !/^[a-z_]{1,64}$/.test(code)) return new Error(message);
+  message += " " + code + (Object.hasOwn(HINTS, code) ? ": " + HINTS[code] : "");
+  if (response.status !== 401 && safe(detail)) {
+    const text = detail.replace(/[\s\p{C}]+/gu, " ").trim();
     if (text) message += ". Aniwaffle says: " + (text.length > 300 ? text.slice(0, 300) + "…" : text);
   }
   return new Error(message);
@@ -162,7 +166,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
       } catch {}
       if (!Array.isArray(voices)) throw new Error("Aniwaffle returned an unexpected voice list");
       return voices.filter(isWaffleVoice).map(({id, name, commercial_use}) => pick({
-        id, name, description: commercial_use === "allowed" ? "Commercial use allowed" : undefined,
+        id, name, description: RIGHTS[commercial_use],
       }));
     },
     async synthesize({text, target, providerConfig, providerOverrides, signal, timeoutMs}) {
@@ -192,6 +196,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
       });
       const audioBuffer = await parseAudio(response, model === MODELS[2] ? 2 : 1, bearer);
       if (target === "voice-note") {
+        combined.throwIfAborted();
         const opus = await encodeOpus(audioBuffer, Math.max(1, budget - (Date.now() - started))).catch(() => undefined);
         combined.throwIfAborted();
         if (opus) return { audioBuffer: opus, outputFormat: "opus", fileExtension: ".opus", voiceCompatible: true };
