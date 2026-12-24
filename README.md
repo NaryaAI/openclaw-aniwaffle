@@ -49,18 +49,18 @@ In a chat, every reply now comes with audio. In the web chat, press play to hear
 
 ```bash
 openclaw infer tts voices --provider aniwaffle
-openclaw config set tts.providers.aniwaffle.speakerVoiceId builtin_voice_051
+openclaw config set tts.providers.aniwaffle.speakerVoiceId builtin_voice_067
 ```
 
 | Setting under `tts.providers.aniwaffle` | Default |
 | --- | --- |
-| `speakerVoiceId` | `builtin_voice_062` (Nagi) |
+| `speakerVoiceId` | `builtin_voice_068` (Kohana) |
 | `model` | `waffle:0.1-flash-preview`, the fastest. `waffle:0.1-preview` has stronger emotion; `waffle:0.1-stereo-preview` has two channels, which voice notes mix down to one |
 | `apiKey` | `ANIWAFFLE_API_KEY` from the environment |
 
 Aniwaffle reads inline [emotion and sound tags](https://aniwaffle.com/docs/emotion-tags) such as `[laughing]`. The plugin passes them on unchanged.
 
-Before commercial use, check your [plan](https://aniwaffle.com/pricing) and the voice's terms.
+For commercial use you need a paid [plan](https://aniwaffle.com/pricing) and a voice that allows it. Of the built-in voices, Kohana, Miharu (`builtin_voice_067`) and Shiho (`builtin_voice_069`) do.
 
 ## If there is no sound
 
@@ -74,7 +74,7 @@ Before commercial use, check your [plan](https://aniwaffle.com/pricing) and the 
 
 ## What it sends
 
-Each reply sends its text, the voice ID and the model to `https://aniwaffle.com/v1/tts` with your key. The plugin keeps nothing and does not retry.
+Each reply sends its text, the voice ID, the model and the plugin's name and version to `https://aniwaffle.com/v1/tts` with your key. The plugin keeps nothing and does not retry.
 
 ## Development
 

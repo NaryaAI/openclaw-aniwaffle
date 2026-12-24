@@ -4,7 +4,9 @@ const ENDPOINT = "https://aniwaffle.com/v1/tts";
 const MODELS = ["waffle:0.1-flash-preview", "waffle:0.1-preview", "waffle:0.1-stereo-preview"];
 const MAX_BODY = 16 * 1024 * 1024;
 const VOICES_ENDPOINT = "https://aniwaffle.com/v1/voices";
-const USER_AGENT = "openclaw-aniwaffle/0.1.0";
+// Names this plugin and its version to Aniwaffle. Nothing about the user.
+const CLIENT = { "User-Agent": "openclaw-aniwaffle/0.1.0", "X-Aniwaffle-Client": "openclaw/0.1.0" };
+const DEFAULT_VOICE = "builtin_voice_068"; // Kohana, cleared for commercial use
 const NO_KEY = "Set ANIWAFFLE_API_KEY for the OpenClaw Gateway, or tts.providers.aniwaffle.apiKey";
 const HINTS = {
   unauthorized: "check your Aniwaffle API key",
@@ -119,7 +121,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
       const token = clean(apiKey) ?? key(providerConfig);
       if (!token) throw new Error(NO_KEY);
       const response = await request(VOICES_ENDPOINT, {
-        headers: { "Authorization": "Bearer " + token, "User-Agent": USER_AGENT },
+        headers: { "Authorization": "Bearer " + token, ...CLIENT },
         redirect: "error",
         signal: AbortSignal.timeout(timeoutMs ?? 15000),
       });
@@ -134,7 +136,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
       const model = providerOverrides?.model ?? providerConfig?.model ?? MODELS[0];
       const voice = providerOverrides?.speakerVoiceId ?? providerOverrides?.voiceId
         ?? providerConfig?.speakerVoiceId ?? providerConfig?.voiceId
-        ?? process.env.ANIWAFFLE_VOICE_ID ?? "builtin_voice_062";
+        ?? process.env.ANIWAFFLE_VOICE_ID ?? DEFAULT_VOICE;
       if (!MODELS.includes(model)) throw new Error("Unsupported Aniwaffle model");
       if (typeof voice !== "string" || !voice.trim()) throw new Error("Missing Aniwaffle voice ID");
       const deadline = AbortSignal.timeout(timeoutMs ?? 45000);
@@ -146,7 +148,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
           "Authorization": "Bearer " + apiKey,
           "Content-Type": "application/json",
           "Idempotency-Key": randomUUID(),
-          "User-Agent": USER_AGENT,
+          ...CLIENT,
         },
         body: JSON.stringify({ text: text.trim(), voice_id: voice.trim(), model, output_format: "pcm_24000" }),
         redirect: "error",

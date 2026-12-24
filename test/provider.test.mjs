@@ -1,6 +1,9 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import plugin, {makeProvider} from "../index.js";
+import {readFileSync} from "node:fs";
+
+const {version} = JSON.parse(readFileSync(new URL("../package.json", import.meta.url)));
 
 process.env.ANIWAFFLE_API_KEY = "test-placeholder";
 delete process.env.ANIWAFFLE_VOICE_ID;
@@ -25,8 +28,10 @@ test("keeps Japanese delivery cues, uses 24 kHz mono and an idempotency key", as
     assert.equal(request.redirect, "error");
     assert.equal(request.headers.Authorization, "Bearer test-placeholder");
     assert.match(request.headers["Idempotency-Key"], /^[a-f0-9-]{36}$/);
+    assert.equal(request.headers["X-Aniwaffle-Client"], "openclaw/" + version);
+    assert.equal(request.headers["User-Agent"], "openclaw-aniwaffle/" + version);
     assert.deepEqual(JSON.parse(request.body), {
-      model: "waffle:0.1-flash-preview", text: line, voice_id: "builtin_voice_062", output_format: "pcm_24000",
+      model: "waffle:0.1-flash-preview", text: line, voice_id: "builtin_voice_068", output_format: "pcm_24000",
     });
     return audio();
   });
