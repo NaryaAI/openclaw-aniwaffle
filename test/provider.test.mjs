@@ -44,15 +44,16 @@ test("keeps Japanese delivery cues, uses 24 kHz mono and an idempotency key", as
   assert.equal(wav.readUInt32LE(40),1200);
   assert.equal(wav.length,1244);
 });
-test("uses OpenClaw's nested config, respects stereo and per-call voice overrides", async () => {
+for (const two of ["waffle:1.0-asmr", "waffle:0.1-stereo-preview"])
+test(`uses OpenClaw's nested config, respects ${two} and per-call voice overrides`, async () => {
   const provider = makeProvider(async (_,request) => {
     const {model,voice_id} = JSON.parse(request.body);
     assert.equal(voice_id,"override");
-    assert.equal(model,"waffle:0.1-stereo-preview");
+    assert.equal(model,two);
     return audio(80,2);
   });
   const providerConfig = provider.resolveConfig({rawConfig:{providers:{aniwaffle:{
-    speakerVoiceId:"voice",model:"waffle:0.1-stereo-preview"
+    speakerVoiceId:"voice",model:two
   }}}});
   assert.equal(providerConfig.speakerVoiceId,"voice");
   const result = await provider.synthesize({text:"<left:near>Here</left:near>",providerConfig,providerOverrides:{voiceId:"override"}});

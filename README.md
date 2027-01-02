@@ -65,7 +65,7 @@ The list holds the voices that work with Waffle, the speech model of this plugin
 | Setting under `tts.providers.aniwaffle` | Default |
 | --- | --- |
 | `speakerVoiceId` | `builtin_voice_068` (Kohana) |
-| `model` | `waffle:0.1-flash-preview`, for everyday conversation and at half the credits. `waffle:0.1-preview` has stronger emotion; `waffle:0.1-stereo-preview` has two channels, which voice notes mix down to one |
+| `model` | `waffle:0.1-flash-preview`, for everyday conversation and at half the credits. `waffle:0.1-preview` has stronger emotion; `waffle:1.0-asmr` (Waffle ASMR) has two channels, which voice notes mix down to one |
 | `apiKey` | `ANIWAFFLE_API_KEY` from the environment |
 
 Aniwaffle reads inline [emotion and sound tags](https://aniwaffle.com/docs/emotion-tags) such as `[laughing]`. The plugin passes them on unchanged.

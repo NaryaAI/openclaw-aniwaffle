@@ -4,7 +4,10 @@ import { createRequire } from "node:module";
 const { version } = createRequire(import.meta.url)("./package.json");
 
 const ENDPOINT = "https://aniwaffle.com/v1/tts";
-const MODELS = ["waffle:0.1-flash-preview", "waffle:0.1-preview", "waffle:0.1-stereo-preview"];
+const MODELS = ["waffle:0.1-flash-preview", "waffle:0.1-preview", "waffle:1.0-asmr"];
+// The earlier ID of Waffle ASMR, which a saved configuration can still hold.
+const EARLIER = "waffle:0.1-stereo-preview";
+const known = (model) => MODELS.includes(model) || model === EARLIER;
 const MAX_BODY = 16 * 1024 * 1024;
 const MAX_VOICES_BODY = 4 * 1024 * 1024;
 const MAX_ERROR_BODY = 64 * 1024;
@@ -145,7 +148,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
       }
       if (name === "model" || name === "modelid") {
         if (!policy.allowModelId) return { handled: true };
-        return MODELS.includes(value)
+        return known(value)
           ? { handled: true, overrides: { model: value } }
           : { handled: true, warnings: ["Unknown Aniwaffle model, using the configured one"] };
       }
@@ -175,7 +178,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
       const model = providerOverrides?.model ?? providerConfig?.model ?? MODELS[0];
       const voice = providerOverrides?.speakerVoiceId ?? providerOverrides?.voiceId
         ?? providerConfig?.speakerVoiceId ?? providerConfig?.voiceId ?? DEFAULT_VOICE;
-      if (!MODELS.includes(model)) throw new Error("Unsupported Aniwaffle model");
+      if (!known(model)) throw new Error("Unsupported Aniwaffle model");
       if (typeof voice !== "string" || !voice.trim()) throw new Error("Missing Aniwaffle voice ID");
       const budget = timeoutMs ?? TIMEOUT;
       const started = Date.now();
@@ -194,7 +197,7 @@ export function makeProvider(request = globalThis.fetch, encodeOpus = toOpus) {
         redirect: "error",
         signal: combined,
       });
-      const audioBuffer = await parseAudio(response, model === MODELS[2] ? 2 : 1, bearer);
+      const audioBuffer = await parseAudio(response, model === MODELS[2] || model === EARLIER ? 2 : 1, bearer);
       if (target === "voice-note") {
         combined.throwIfAborted();
         const opus = await encodeOpus(audioBuffer, Math.max(1, budget - (Date.now() - started))).catch(() => undefined);
